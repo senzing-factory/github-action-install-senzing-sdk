@@ -211,6 +211,67 @@ install-senzingsdk() {
 }
 
 ############################################
+# json-string-field
+# Echoes one top-level string value from a flat JSON file. Hand-rolled
+# rather than jq so the three runner images need no extra tool.
+# ARGUMENTS:
+#   $1  file
+#   $2  key
+############################################
+json-string-field() {
+
+  { grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$1" || true; } \
+    | head -n 1 \
+    | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/'
+
+}
+
+############################################
+# assert-installed-version
+# Fails when the installed build is not the one that was asked for. Every
+# install path resolves a version indirectly -- an apt glob, a cask, a scoop
+# manifest, an S3 listing -- and a pin that is silently ignored would
+# otherwise leave the job GREEN having installed something else.
+# GLOBALS:
+#   SENZING_INSTALL_VERSION
+#   MAJOR_VERSION
+# ARGUMENTS:
+#   $1  path to szBuildVersion.json
+############################################
+assert-installed-version() {
+
+  local build_file="$1"
+  local installed_version installed_build expected
+
+  installed_version=$(json-string-field "$build_file" "VERSION")
+  installed_build=$(json-string-field "$build_file" "BUILD_VERSION")
+
+  if [ -z "$installed_version" ] || [ -z "$installed_build" ]; then
+    echo "[ERROR] no VERSION/BUILD_VERSION in $build_file"
+    exit 1
+  fi
+
+  if [[ "$SENZING_INSTALL_VERSION" =~ -v[0-9]+$ ]]; then
+    if [ "${installed_version%%.*}" != "$MAJOR_VERSION" ]; then
+      echo "[ERROR] requested major version $MAJOR_VERSION, installed $installed_version"
+      exit 1
+    fi
+    echo "[INFO] installed $installed_version (build $installed_build), major version $MAJOR_VERSION as requested"
+    return 0
+  fi
+
+  # A pin carries the build number after '-' on linux and '.' elsewhere,
+  # and never more than one '-'; BUILD_VERSION always uses '.'.
+  expected="${SENZING_INSTALL_VERSION/-/.}"
+  if [ "$expected" != "$installed_version" ] && [ "$expected" != "$installed_build" ]; then
+    echo "[ERROR] requested $SENZING_INSTALL_VERSION, installed $installed_version (build $installed_build)"
+    exit 1
+  fi
+  echo "[INFO] installed $installed_version (build $installed_build) matches $SENZING_INSTALL_VERSION"
+
+}
+
+############################################
 # verify-installation
 ############################################
 verify-installation() {
@@ -226,6 +287,8 @@ verify-installation() {
     echo "[INFO] cat /opt/senzing/er/szBuildVersion.json"
     cat /opt/senzing/er/szBuildVersion.json
   fi
+
+  assert-installed-version /opt/senzing/er/szBuildVersion.json
 
 }
 

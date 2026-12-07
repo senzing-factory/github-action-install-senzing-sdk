@@ -31,17 +31,16 @@ jobs:
         run: bats tests/
 
   test-linux:
-    # KEEP THE ubuntu-latest LEGS NAMED EXACTLY AS BEFORE. These job names
-    # are the required status checks on main; renaming them orphans the
-    # branch rule, which then hangs every pull request on "Expected --
-    # Waiting for status to be reported". Only the pinned leg gets a
-    # suffix, and it is not required.
+    # Several of these job names are required status checks on `main`:
+    # renaming one orphans the branch rule and hangs every pull request on
+    # "Expected -- Waiting for status to be reported". Pinned rows carry a
+    # `label` so that from here on a repin does not rename them. Read the
+    # live set before changing a name:
+    # gh api repos/OWNER/REPO/branches/main --jq '.protection.required_status_checks.contexts[]'
     #
-    # The condition is written `!=` first on purpose: in a GitHub
-    # expression the empty string is FALSY, so `cond && '' || other`
-    # always yields `other`. The empty string has to be the final
-    # operand. Same shape as the macOS job below.
-    name: "Linux: ${{ matrix.senzingsdk-version }}${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}"
+    # `!=` first because '' is FALSY in a GitHub expression: the empty string
+    # has to be the final operand.
+    name: "Linux: ${{ matrix.label || matrix.senzingsdk-version }}${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}"
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
@@ -49,9 +48,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        senzingsdk-version: [production-v4, staging-v4, "4.2.1", "4.3.2"]
+        senzingsdk-version: [production-v4, staging-v4]
         os: [ubuntu-latest]
         include:
+          # No repository override on purpose: this is the only leg covering
+          # the `${SENZINGSDK_REPOSITORY:-staging}` default a consumer gets by
+          # pinning a version and naming no repository. The job passes no
+          # SENZINGSDK_REPOSITORY, so setting one here would be ignored.
+          # 4.4.4 is published for noble in both staging and production, and
+          # the repo package maps 26.04 onto the noble suite, so this resolves
+          # on whichever image ubuntu-latest is.
+          - senzingsdk-version: "4.4.4"
+            label: pinned semver
+            os: ubuntu-latest
           # ubuntu-latest resolves to EITHER 24.04 or 26.04 while the rollout
           # is in progress -- this repository's own CI ran green on 24.04 on
           # 2026-11-02 while the fleet was hanging on 26.04. So ubuntu-latest
@@ -75,7 +84,7 @@ jobs:
         run: bash linux/install-senzing.sh
 
   test-macos:
-    name: "macOS: ${{ matrix.senzingsdk-version }} (${{ matrix.darwin-installer || 'auto' }})"
+    name: "macOS: ${{ matrix.label || matrix.senzingsdk-version }} (${{ matrix.darwin-installer || 'auto' }})"
     permissions:
       contents: read
     runs-on: macos-latest
@@ -84,6 +93,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Several of these job names are required status checks on `main`
+          # -- see the note on test-linux above before renaming one. Pinned
+          # rows carry a `label`, so from here on a repin leaves them alone.
+          #
           # Auto-detect coverage. Floating tags now default to homebrew;
           # pre-4.3.0 pinned still defaults to native. The staging tap
           # is private and requires a short-lived GitHub App token
@@ -91,26 +104,30 @@ jobs:
           - senzingsdk-version: production-v4
           - senzingsdk-version: staging-v4
             needs-staging-token: true
-          - senzingsdk-version: "4.2.1"
+          - senzingsdk-version: "4.2.5"
+            label: pre-4.3
+            senzingsdk-repository: production
           # Pin to a 3-part semver on the new .pkg-only side of the
-          # 4.3.2 cutoff. Auto-detect routes to homebrew; the cask scans
-          # S3 for senzingsdk_*.pkg directly. 4.3.2 currently only lives
-          # in staging, so the homebrew tap clone needs the staging token.
-          - senzingsdk-version: "4.3.2"
-            needs-staging-token: true
+          # 4.3.2 cutoff. Auto-detect routes to homebrew; the script resolves
+          # the build number from S3 and passes it to the cask as
+          # HOMEBREW_SENZING_SDK_VERSION. Production, so the pin resolves
+          # from the released artifact set.
+          - senzingsdk-version: "4.3.6"
+            label: modern-pkg
+            senzingsdk-repository: production
           # Same version, but force the native path so the .pkg dispatch
           # (pkgutil --expand-full + Payload/senzing copy) gets exercised.
-          # Native install downloads directly from the staging S3 bucket
-          # (anonymous read), so no token is strictly required, but the
-          # mint is cheap and keeps the row symmetrical with the auto row.
-          - senzingsdk-version: "4.3.2"
+          - senzingsdk-version: "4.3.6"
+            label: modern-pkg
+            senzingsdk-repository: production
             darwin-installer: native
-            needs-staging-token: true
           # Explicit overrides — exercise the opt-out and warn+fallback
           # paths so the auto-detect doesn't hide regressions.
           - senzingsdk-version: production-v4
             darwin-installer: native
-          - senzingsdk-version: "4.2.1"
+          - senzingsdk-version: "4.2.5"
+            label: pre-4.3
+            senzingsdk-repository: production
             darwin-installer: homebrew
 
     steps:
@@ -148,6 +165,7 @@ jobs:
         if: ${{ !matrix.needs-staging-token || steps.app-token.outcome == 'success' }}
         env:
           SENZING_INSTALL_VERSION: ${{ matrix.senzingsdk-version }}
+          SENZINGSDK_REPOSITORY: ${{ matrix.senzingsdk-repository }}
           DARWIN_INSTALLER: ${{ matrix.darwin-installer }}
           SENZINGSDK_TOKEN: ${{ steps.app-token.outputs.token }}
           # Force Homebrew 6.0 tap-trust enforcement so the homebrew rows keep
@@ -159,7 +177,7 @@ jobs:
           bash darwin/install-senzing.sh
 
   test-windows:
-    name: "Windows: ${{ matrix.senzingsdk-version }} (${{ matrix.windows-installer || 'auto' }})"
+    name: "Windows: ${{ matrix.label || matrix.senzingsdk-version }} (${{ matrix.windows-installer || 'auto' }})"
     permissions:
       contents: read
     runs-on: windows-latest
@@ -168,9 +186,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Required-by-branch-protection: floating-tag installs via
-          # the public prod bucket and the private staging bucket.
-          # Job names must remain `Windows: <version> (scoop)`.
+          # Several of these job names are required status checks on `main`
+          # -- see the note on test-linux above before renaming one. Pinned
+          # rows carry a `label`, so from here on a repin leaves them alone.
           - senzingsdk-version: production-v4
             windows-installer: scoop
           - senzingsdk-version: staging-v4
@@ -178,26 +196,29 @@ jobs:
             needs-staging-token: true
           # Pre-4.3.0 auto-detect goes to native; auto-detect of
           # floating tags is covered by the bats unit tests.
-          - senzingsdk-version: "4.2.1"
+          - senzingsdk-version: "4.2.5"
+            label: pre-4.3
+            senzingsdk-repository: production
           # 3-part semver on the new .msi-only side of the 4.3.2 cutoff.
           # Routes to install-scoop-pinned, which downloads the .msi and
-          # emits a manifest with extract_dir PFiles64/Senzing. 4.3.2
-          # currently lives in staging only — the staging-token mint is
-          # included for parity with staging-v4 even though the pinned
-          # path doesn't clone the private scoop bucket repo.
-          - senzingsdk-version: "4.3.2"
+          # emits a manifest with extract_dir PFiles64\Senzing.
+          - senzingsdk-version: "4.3.6"
+            label: modern-msi
+            senzingsdk-repository: production
             windows-installer: scoop
-            needs-staging-token: true
-          # Same version on the native path, exercising the .msi
-          # dispatch in install-senzingsdk (7z to temp dir + move
-          # PFiles64/Senzing to $HOME).
-          - senzingsdk-version: "4.3.2"
+          # Same version on the native path, exercising the .msi dispatch in
+          # install-senzingsdk (lessmsi extract, then copy the tree holding
+          # er/szBuildVersion.json to $HOME/Senzing).
+          - senzingsdk-version: "4.3.6"
+            label: modern-msi
+            senzingsdk-repository: production
             windows-installer: native
-            needs-staging-token: true
           # Explicit overrides — opt-out and warn+fallback paths.
           - senzingsdk-version: production-v4
             windows-installer: native
-          - senzingsdk-version: "4.2.1"
+          - senzingsdk-version: "4.2.5"
+            label: pre-4.3
+            senzingsdk-repository: production
             windows-installer: scoop
 
     steps:
@@ -233,6 +254,7 @@ jobs:
         if: ${{ !matrix.needs-staging-token || steps.app-token.outcome == 'success' }}
         env:
           SENZING_INSTALL_VERSION: ${{ matrix.senzingsdk-version }}
+          SENZINGSDK_REPOSITORY: ${{ matrix.senzingsdk-repository }}
           WINDOWS_INSTALLER: ${{ matrix.windows-installer }}
           SENZINGSDK_TOKEN: ${{ steps.app-token.outputs.token }}
         shell: bash
