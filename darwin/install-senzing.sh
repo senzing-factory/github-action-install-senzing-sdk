@@ -208,10 +208,14 @@ is-modern-build-format() {
 list-latest-build() {
 
   local pattern="$1"
+  # Top level only -- NOT --recursive. A recursive listing returns keys
+  # under any prefix, and a prefix that sorts after the plain key wins the
+  # `sort -r` below, resolving a pin to a copy nobody asked for.
+  #
   # `|| true` only on the two greps: a "no match" (exit 1) is a
   # legitimate empty result that callers handle. Errors from
   # `aws s3 ls` (network, credentials) propagate via pipefail.
-  aws s3 ls "$SENZINGSDK_URI" --recursive --no-sign-request \
+  aws s3 ls "$SENZINGSDK_URI" --no-sign-request \
     | { grep -o -E '[^ ]+\.(dmg|pkg)$' || true; } \
     | { grep "$pattern" || true; } \
     | sort -r \
@@ -301,9 +305,9 @@ determine-homebrew-version() {
       echo "[ERROR] no build found for semantic version $SENZING_INSTALL_VERSION"
       exit 1
     fi
-    # Tolerate subdir prefixes from `aws s3 ls --recursive`: strip
-    # everything up to the basename, then peel off the prefix/suffix
-    # via parameter expansion (no sed regex required).
+    # The listing is top level only, so this is belt and braces: strip
+    # anything up to the basename, then peel off the prefix/suffix via
+    # parameter expansion (no sed regex required).
     filename="${latest##*/}"
     HOMEBREW_PIN_VERSION="${filename#senzingsdk_}"
     HOMEBREW_PIN_VERSION="${HOMEBREW_PIN_VERSION%.dmg}"
@@ -583,6 +587,67 @@ install-senzing() {
 }
 
 ############################################
+# json-string-field
+# Echoes one top-level string value from a flat JSON file. Hand-rolled
+# rather than jq so the three runner images need no extra tool.
+# ARGUMENTS:
+#   $1  file
+#   $2  key
+############################################
+json-string-field() {
+
+  { grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$1" || true; } \
+    | head -n 1 \
+    | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/'
+
+}
+
+############################################
+# assert-installed-version
+# Fails when the installed build is not the one that was asked for. Every
+# install path resolves a version indirectly -- an apt glob, a cask, a scoop
+# manifest, an S3 listing -- and a pin that is silently ignored would
+# otherwise leave the job GREEN having installed something else.
+# GLOBALS:
+#   SENZING_INSTALL_VERSION
+#   MAJOR_VERSION
+# ARGUMENTS:
+#   $1  path to szBuildVersion.json
+############################################
+assert-installed-version() {
+
+  local build_file="$1"
+  local installed_version installed_build expected
+
+  installed_version=$(json-string-field "$build_file" "VERSION")
+  installed_build=$(json-string-field "$build_file" "BUILD_VERSION")
+
+  if [ -z "$installed_version" ] || [ -z "$installed_build" ]; then
+    echo "[ERROR] no VERSION/BUILD_VERSION in $build_file"
+    exit 1
+  fi
+
+  if [[ "$SENZING_INSTALL_VERSION" =~ -v[0-9]+$ ]]; then
+    if [ "${installed_version%%.*}" != "$MAJOR_VERSION" ]; then
+      echo "[ERROR] requested major version $MAJOR_VERSION, installed $installed_version"
+      exit 1
+    fi
+    echo "[INFO] installed $installed_version (build $installed_build), major version $MAJOR_VERSION as requested"
+    return 0
+  fi
+
+  # A pin carries the build number after '-' on linux and '.' elsewhere,
+  # and never more than one '-'; BUILD_VERSION always uses '.'.
+  expected="${SENZING_INSTALL_VERSION/-/.}"
+  if [ "$expected" != "$installed_version" ] && [ "$expected" != "$installed_build" ]; then
+    echo "[ERROR] requested $SENZING_INSTALL_VERSION, installed $installed_version (build $installed_build)"
+    exit 1
+  fi
+  echo "[INFO] installed $installed_version (build $installed_build) matches $SENZING_INSTALL_VERSION"
+
+}
+
+############################################
 # verify-installation
 ############################################
 verify-installation() {
@@ -595,6 +660,8 @@ verify-installation() {
     echo "[INFO] cat $HOME/senzing/er/szBuildVersion.json"
     cat "$HOME"/senzing/er/szBuildVersion.json
   fi
+
+  assert-installed-version "$HOME"/senzing/er/szBuildVersion.json
 
 }
 
