@@ -249,7 +249,7 @@ JSON
   SENZING_INSTALL_VERSION="4.4.4"
   run assert-installed-version "$f"
   [ "$status" -ne 0 ]
-  [[ "$output" =~ "requested 4.4.4" ]]
+  [[ "$output" == *"requested 4.4.4"* ]]
 }
 
 @test "assert-installed-version: 4-part pin matching BUILD_VERSION passes" {

@@ -62,6 +62,8 @@ SCRIPT="${BATS_TEST_DIRNAME}/../linux/install-senzing.sh"
 }
 
 @test "the installed-version assertion reads both VERSION and BUILD_VERSION" {
-  run grep -c 'json-string-field "\$build_file" "BUILD_VERSION"' "$SCRIPT"
+  run grep -c 'json-string-field "' "$SCRIPT"
+  [ "$output" -eq 2 ]
+  run grep -c '"BUILD_VERSION"' "$SCRIPT"
   [ "$output" -eq 1 ]
 }
