@@ -54,3 +54,16 @@ SCRIPT="${BATS_TEST_DIRNAME}/../linux/install-senzing.sh"
   [ -n "$apt" ]
   [ "$guard" -lt "$apt" ]
 }
+
+@test "verify-installation asserts the installed version against the pin" {
+  run grep -c 'assert-installed-version' "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$output" -ge 1 ]
+}
+
+@test "the installed-version assertion reads both VERSION and BUILD_VERSION" {
+  run grep -c 'json-string-field "' "$SCRIPT"
+  [ "$output" -eq 2 ]
+  run grep -c '"BUILD_VERSION"' "$SCRIPT"
+  [ "$output" -eq 1 ]
+}
